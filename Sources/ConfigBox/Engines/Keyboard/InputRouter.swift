@@ -32,6 +32,12 @@ final class InputRouter {
         }
     }
 
+    /// Turns the tap back on if the system left it off, or re-creates it if its port died.
+    func repairTap() {
+        if !tap.isRunning { start() }
+        else if tap.isBroken { Log.info("re-creating the event tap"); tap.restart() }
+    }
+
     func apply(config: Config) {
         keyboardEnabled = config.general.keyboardEnabled
         treatJISAsANSI = keyboardEnabled && config.general.treatJISAsANSI

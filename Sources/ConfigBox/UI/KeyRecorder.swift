@@ -95,8 +95,14 @@ final class RecordingGate {
         ended = true
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
-        Self.count -= 1
+        Self.count = max(0, Self.count - 1)
         InputRouter.shared.recording = Self.count > 0
+    }
+
+    /// Lets the engines run again even if a recorder never ended (used by the remap check).
+    static func reset() {
+        count = 0
+        InputRouter.shared.recording = false
     }
 }
 

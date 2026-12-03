@@ -604,3 +604,12 @@
 "The downloaded app's code signature could not be read." = "ダウンロードしたアプリのコード署名を読み取れませんでした。";
 "The downloaded app is not signed by the same developer as this copy (%@)." = "ダウンロードしたアプリは、このアプリと同じ開発者の署名ではありません（%@）。";
 "%@ failed with status %@." = "%@ がステータス %@ で失敗しました。";
+"Re-apply Key Remaps" = "キーリマップを再適用";
+"Key remaps re-applied" = "キーリマップを再適用しました";
+"No problem was found." = "問題は見つかりませんでした。";
+"The details are in ConfigBox.log." = "詳しい状態は ConfigBox.log に記録しました。";
+"Show Log" = "ログを表示";
+"The event tap that runs key macros was not working." = "キーマクロを処理するイベントタップが動いていませんでした。";
+"Keyboard shortcuts & remapping is turned off." = "「キーボードショートカットとリマップ」がオフになっています。";
+"ConfigBox was still recording a shortcut, which pauses all rules." = "ショートカットの記録中のままになっていて、すべてのルールが止まっていました。";
+"A keyboard had lost its system-level remapping." = "キーボードのシステムレベルのリマップ（hidutil）が消えていました。";

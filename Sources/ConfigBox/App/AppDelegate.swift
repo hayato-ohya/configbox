@@ -50,6 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             center.addObserver(forName: Notification.Name("ConfigBoxDebugDrag"), object: nil, queue: .main) { _ in
                 DragLock.shared.toggle()
             }
+            center.addObserver(forName: Notification.Name("ConfigBoxDebugRemapCheck"), object: nil, queue: .main) { _ in
+                RemapDoctor.checkAndRepair(showResult: false)
+            }
             center.addObserver(forName: Notification.Name("ConfigBoxDebugFingers"), object: nil, queue: .main) { note in
                 DragHold.shared.debugFingers(Int(note.object as? String ?? ""))
             }
@@ -113,6 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else if args.contains("--create-area") {
             MainWindowController.shared.show(section: .snapping)
             SnapAreaEditSession.shared.addArea(on: NSScreen.main ?? .underMouse)
+        } else if args.contains("--remap-check") {
+            // Scripting aid: runs Re-apply Key Remaps 3 s after launch and logs the check without an alert.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { RemapDoctor.checkAndRepair(showResult: false) }
         } else if args.contains("--about") {
             statusBar.showAbout()
         } else if args.contains("--check-updates") || args.contains("--install-update") {

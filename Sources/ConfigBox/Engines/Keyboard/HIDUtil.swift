@@ -72,9 +72,56 @@ enum HIDUtil {
 
     /// Re-installs the current mappings on every connected keyboard: its own list where it has
     /// device-specific rules, the global list otherwise. Logs keyboards whose mapping had been lost,
-    /// so a reset by the system shows up in ConfigBox.log.
-    static func reapply(reason: String) {
+    /// so a reset by the system shows up in ConfigBox.log, then reads the mapping back from every HID
+    /// service of the keyboard and tries once more if one of them did not take it.
+    static func reapply(reason: String, retry: Bool = true) {
         guard isActive else { return }
+        let targets = currentTargets()
+        queue.async {
+            var lost: [String] = []
+            var failed: [String] = []
+            var applied = 0
+            for (dev, maps) in targets {
+                let before = serviceLists(output(getCommand(dev)))
+                // No service matched: the keyboard is not connected, so there is nothing to set or to have lost.
+                guard !before.isEmpty else { continue }
+                if let note = mismatch(before, maps) { lost.append("\(dev.name) (\(note))") }
+                run(command(maps, matching: dev))
+                applied += 1
+                if let note = mismatch(serviceLists(output(getCommand(dev))), maps) { failed.append("\(dev.name) (\(note))") }
+            }
+            Log.info("re-applied HID mappings to \(applied) connected keyboard(s) [\(reason)]"
+                     + (lost.isEmpty ? "" : "; mapping had been lost on: " + lost.joined(separator: ", ")))
+            guard !failed.isEmpty else { return }
+            Log.error("HID mapping did not take on: " + failed.joined(separator: ", ") + (retry ? "; retrying in 2 s" : ""))
+            if retry {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { reapply(reason: "retry after \(reason)", retry: false) }
+            }
+        }
+    }
+
+    /// Reads back what every connected keyboard's HID services hold, compared with what ConfigBox set.
+    /// Calls `done` on the main thread with one line per keyboard and whether all of them match.
+    static func diagnose(_ done: @escaping (_ lines: [String], _ ok: Bool) -> Void) {
+        let targets = isActive ? currentTargets() : []
+        queue.async {
+            var lines: [String] = []
+            var ok = true
+            for (dev, maps) in targets {
+                let lists = serviceLists(output(getCommand(dev)))
+                guard !lists.isEmpty else { continue }
+                let note = mismatch(lists, maps)
+                if note != nil { ok = false }
+                lines.append("\(dev.name): \(lists.count) service(s) hold \(lists.map { "\($0.count)" }.joined(separator: "/")), expected \(maps.count)"
+                             + (note == nil ? " — OK" : " — WRONG"))
+            }
+            if targets.isEmpty { lines.append("no HID mappings configured") }
+            DispatchQueue.main.async { done(lines, ok) }
+        }
+    }
+
+    /// Every connected keyboard with the list it should hold (main thread: reads the installed state).
+    private static func currentTargets() -> [(DeviceRef, [HIDMapping])] {
         let global = installedGlobal, devices = installedDevices
         var targets: [(DeviceRef, [HIDMapping])] = []
         var seen = Set<String>()
@@ -88,21 +135,25 @@ enum HIDUtil {
         for (dev, maps) in devices where !targets.contains(where: { sameDevice($0.0, dev) }) {
             targets.append((dev, merged(global, maps)))
         }
-        queue.async {
-            var lost: [String] = []
-            var applied = 0
-            for (dev, maps) in targets {
-                let text = output(["property", "--matching", matchJSON(dev), "--get", "UserKeyMapping"])
-                // No service matched: the keyboard is not connected, so there is nothing to set or to have lost.
-                guard text.contains("UserKeyMapping") else { continue }
-                let now = installedMappings(text)
-                if Set(now) != Set(maps) { lost.append("\(dev.name) (had \(now.count), expected \(maps.count))") }
-                run(command(maps, matching: dev))
-                applied += 1
-            }
-            Log.info("re-applied HID mappings to \(applied) connected keyboard(s) [\(reason)]"
-                     + (lost.isEmpty ? "" : "; mapping had been lost on: " + lost.joined(separator: ", ")))
-        }
+        return targets
+    }
+
+    private static func getCommand(_ dev: DeviceRef) -> [String] {
+        ["property", "--matching", matchJSON(dev), "--get", "UserKeyMapping"]
+    }
+
+    /// The mapping of each HID service in `hidutil --get` output, empty ones included.
+    private static func serviceLists(_ text: String) -> [[HIDMapping]] {
+        text.components(separatedBy: "UserKeyMapping").dropFirst().map(parse)
+    }
+
+    /// nil when every service holds exactly `expected`, otherwise a short description such as "had 4, expected 18".
+    private static func mismatch(_ lists: [[HIDMapping]], _ expected: [HIDMapping]) -> String? {
+        let want = Set(expected)
+        let wrong = lists.filter { Set($0) != want }
+        guard !wrong.isEmpty else { return nil }
+        let had = wrong.map { "\($0.count)" }.joined(separator: "/")
+        return "had \(had), expected \(expected.count)" + (lists.count > 1 ? " on \(wrong.count) of \(lists.count) services" : "")
     }
 
     private static func sameDevice(_ a: DeviceRef, _ b: DeviceRef) -> Bool {

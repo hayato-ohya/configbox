@@ -1,8 +1,7 @@
 import AppKit
 
-/// "Re-apply Key Remaps" in the menu bar menu: writes the state of every layer key remapping depends on
-/// to the log, then puts each layer back, so a failure can be fixed without a relaunch and its cause
-/// read from ConfigBox.log afterwards.
+/// "Re-apply Key Remaps" in the menu bar menu: logs the state of every layer key remapping depends on,
+/// then puts each layer back, so a failure can be fixed without a relaunch.
 enum RemapDoctor {
     static func checkAndRepair(showResult: Bool = true) {
         let router = InputRouter.shared
@@ -33,15 +32,11 @@ enum RemapDoctor {
             NSApp.activate(ignoringOtherApps: true)
             let alert = NSAlert()
             alert.messageText = L("Key remaps re-applied")
-            alert.informativeText = (problems.isEmpty
+            alert.informativeText = problems.isEmpty
                 ? L("No problem was found.")
-                : problems.map { "• " + $0 }.joined(separator: "\n"))
-                + "\n\n" + L("The details are in ConfigBox.log.")
+                : problems.map { "• " + $0 }.joined(separator: "\n")
             alert.addButton(withTitle: L("OK"))
-            alert.addButton(withTitle: L("Show Log"))
-            if alert.runModal() == .alertSecondButtonReturn {
-                NSWorkspace.shared.activateFileViewerSelecting([Log.fileURL])
-            }
+            alert.runModal()
         }
     }
 }

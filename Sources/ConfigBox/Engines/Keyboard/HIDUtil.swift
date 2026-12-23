@@ -18,6 +18,10 @@ enum HIDUtil {
     static let agentLabel = "com.hayato.configbox.hidmap"
     private static var watcher: IOHIDManager?
     private static var reapplyWork: DispatchWorkItem?
+    /// How long to wait after a keyboard service appears before writing its mapping. One reconnect
+    /// reports a callback per HID service (the Razer Naga reports three), so they are coalesced into
+    /// one write. Kept short: until the write lands the keyboard has none of its remaps.
+    private static let reapplyDelay: TimeInterval = 0.25
     /// All hidutil writes run here, in order, so an older mapping can never land after a newer one.
     private static let queue = DispatchQueue(label: "com.hayato.configbox.hidutil", qos: .userInitiated)
 
@@ -60,42 +64,73 @@ enum HIDUtil {
         let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
         IOHIDManagerSetDeviceMatching(m, [kIOHIDDeviceUsagePageKey: 1, kIOHIDDeviceUsageKey: 6] as CFDictionary)
         IOHIDManagerRegisterDeviceMatchingCallback(m, { _, _, _, _ in
-            HIDUtil.reapplyWork?.cancel()
-            let w = DispatchWorkItem { HIDUtil.reapply(reason: "keyboard connected") }
-            HIDUtil.reapplyWork = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: w)
+            HIDUtil.scheduleReapply(reason: "keyboard connected")
         }, nil)
         IOHIDManagerScheduleWithRunLoop(m, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
         IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))   // enumeration only; no event access needed
         watcher = m
     }
 
+    /// Schedules one re-apply `reapplyDelay` after the first device callback. Later callbacks of the
+    /// same burst leave it where it is: a keyboard that keeps enumerating (a hub resetting, a dongle
+    /// flapping) used to push the re-apply out with every callback and keep its remaps off.
+    /// Main thread only: the run loop callback and the work item both run there.
+    private static func scheduleReapply(reason: String) {
+        guard reapplyWork == nil else { return }
+        let w = DispatchWorkItem {
+            HIDUtil.reapplyWork = nil
+            HIDUtil.reapply(reason: reason)
+        }
+        reapplyWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + reapplyDelay, execute: w)
+    }
+
+    /// A keyboard to write the mapping for, with the list it should hold.
+    private struct Target {
+        let dev: DeviceRef
+        let maps: [HIDMapping]
+        /// Enumerated by the HID system right now. A configured keyboard that is not connected is
+        /// still listed, with `connected == false`, so a re-apply for another keyboard does not
+        /// mistake it for one whose service has not come up yet.
+        let connected: Bool
+    }
+
     /// Re-installs the current mappings on every connected keyboard: its own list where it has
     /// device-specific rules, the global list otherwise. Logs keyboards whose mapping had been lost,
-    /// so a reset by the system shows up in ConfigBox.log, then reads the mapping back from every HID
-    /// service of the keyboard and tries once more if one of them did not take it.
+    /// so a reset by the system shows up in the log, then reads the mapping back from every HID
+    /// service of the keyboard and tries again shortly if one did not take it or was not up yet.
     static func reapply(reason: String, retry: Bool = true) {
         guard isActive else { return }
         let targets = currentTargets()
         queue.async {
             var lost: [String] = []
             var failed: [String] = []
+            var notReady: [String] = []
             var applied = 0
-            for (dev, maps) in targets {
-                let before = serviceLists(output(getCommand(dev)))
-                // No service matched: the keyboard is not connected, so there is nothing to set or to have lost.
-                guard !before.isEmpty else { continue }
-                if let note = mismatch(before, maps) { lost.append("\(dev.name) (\(note))") }
-                run(command(maps, matching: dev))
+            for t in targets {
+                let before = serviceLists(output(getCommand(t.dev)))
+                if before.isEmpty {
+                    // No service matched: a keyboard that is not connected has nothing to set or to
+                    // have lost. A connected one whose HID service hidutil cannot see yet is re-tried.
+                    if t.connected { notReady.append(t.dev.name) }
+                    continue
+                }
+                if let note = mismatch(before, t.maps) { lost.append("\(t.dev.name) (\(note))") }
+                run(command(t.maps, matching: t.dev))
                 applied += 1
-                if let note = mismatch(serviceLists(output(getCommand(dev))), maps) { failed.append("\(dev.name) (\(note))") }
+                if let note = mismatch(serviceLists(output(getCommand(t.dev))), t.maps) { failed.append("\(t.dev.name) (\(note))") }
             }
             Log.info("re-applied HID mappings to \(applied) connected keyboard(s) [\(reason)]"
                      + (lost.isEmpty ? "" : "; mapping had been lost on: " + lost.joined(separator: ", ")))
-            guard !failed.isEmpty else { return }
-            Log.error("HID mapping did not take on: " + failed.joined(separator: ", ") + (retry ? "; retrying in 2 s" : ""))
-            if retry {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { reapply(reason: "retry after \(reason)", retry: false) }
+            if !failed.isEmpty {
+                Log.error("HID mapping did not take on: " + failed.joined(separator: ", ") + (retry ? "; retrying in 2 s" : ""))
+                if retry {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { reapply(reason: "retry after \(reason)", retry: false) }
+                }
+            } else if !notReady.isEmpty {
+                guard retry else { Log.error("HID service never appeared for: " + notReady.joined(separator: ", ")); return }
+                Log.info("HID service not up yet on: " + notReady.joined(separator: ", ") + "; re-applying in 0.5 s")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { reapply(reason: "retry after \(reason)", retry: false) }
             }
         }
     }
@@ -107,12 +142,12 @@ enum HIDUtil {
         queue.async {
             var lines: [String] = []
             var ok = true
-            for (dev, maps) in targets {
-                let lists = serviceLists(output(getCommand(dev)))
+            for t in targets {
+                let lists = serviceLists(output(getCommand(t.dev)))
                 guard !lists.isEmpty else { continue }
-                let note = mismatch(lists, maps)
+                let note = mismatch(lists, t.maps)
                 if note != nil { ok = false }
-                lines.append("\(dev.name): \(lists.count) service(s) hold \(lists.map { "\($0.count)" }.joined(separator: "/")), expected \(maps.count)"
+                lines.append("\(t.dev.name): \(lists.count) service(s) hold \(lists.map { "\($0.count)" }.joined(separator: "/")), expected \(t.maps.count)"
                              + (note == nil ? " — OK" : " — WRONG"))
             }
             if targets.isEmpty { lines.append("no HID mappings configured") }
@@ -121,19 +156,19 @@ enum HIDUtil {
     }
 
     /// Every connected keyboard with the list it should hold (main thread: reads the installed state).
-    private static func currentTargets() -> [(DeviceRef, [HIDMapping])] {
+    private static func currentTargets() -> [Target] {
         let global = installedGlobal, devices = installedDevices
-        var targets: [(DeviceRef, [HIDMapping])] = []
+        var targets: [Target] = []
         var seen = Set<String>()
         for d in HIDDevices.keyboards() {
             let ref = DeviceRef(vendorId: d.vendorId, productId: d.productId, name: d.name)
             guard seen.insert(matchJSON(ref)).inserted else { continue }
             let own = devices.first { sameDevice($0.key, ref) }
-            targets.append((own?.key ?? ref, own.map { merged(global, $0.value) } ?? global))
+            targets.append(Target(dev: own?.key ?? ref, maps: own.map { merged(global, $0.value) } ?? global, connected: true))
         }
         // Configured keyboards that are not listed (e.g. matched by a name HIDDevices filters out).
-        for (dev, maps) in devices where !targets.contains(where: { sameDevice($0.0, dev) }) {
-            targets.append((dev, merged(global, maps)))
+        for (dev, maps) in devices where !targets.contains(where: { sameDevice($0.dev, dev) }) {
+            targets.append(Target(dev: dev, maps: merged(global, maps), connected: false))
         }
         return targets
     }

@@ -58,7 +58,7 @@ Accessibility / 画面収録の許可はコード署名に紐づきます。ad-h
 `~/Library/Application Support/ConfigBox/config.json`。UI の変更は自動保存されます。
 テキストエディタで編集した場合はメニューバーの「設定ファイルを再読み込み」で再読込します。
 
-読めない項目（手作業での編集ミスや、新しい版で追加された種類のルールなど）があっても、その項目だけを飛ばして残りを読み込みます。飛ばした項目は次の保存でファイルから消えるため、読み込み時点のファイルを同じフォルダに `config.json.partial-<日時>` として残し、内容を `~/Library/Logs/ConfigBox.log` に記録します。JSON として壊れている場合はサンプル設定を表示し、元のファイルを `config.json.broken-<日時>` として残します。
+読めない項目（手作業での編集ミスや、新しい版で追加された種類のルールなど）があっても、その項目だけを飛ばして残りを読み込みます。飛ばした項目は次の保存でファイルから消えるため、読み込み時点のファイルを同じフォルダに `config.json.partial-<日時>` として残し、内容はシステムログ（Console）に記録します。JSON として壊れている場合はサンプル設定を表示し、元のファイルを `config.json.broken-<日時>` として残します。
 
 「設定 › 設定ファイル」の「設定を保存…」「設定を復元…」でバックアップできます。
 
@@ -176,7 +176,7 @@ You can grant these from the Settings tab. If something does not respond after g
 `~/Library/Application Support/ConfigBox/config.json`. Changes in the UI are saved automatically.
 After editing it in a text editor, choose Reload Config File in the menu bar.
 
-An entry that cannot be read (a hand edit gone wrong, or a kind of rule added by a newer version) is skipped and the rest is loaded. Skipped entries disappear from the file at the next save, so the file as it was is kept in the same folder as `config.json.partial-<timestamp>` and the details go to `~/Library/Logs/ConfigBox.log`. If the file is not valid JSON at all, the sample configuration is shown and the original is kept as `config.json.broken-<timestamp>`.
+An entry that cannot be read (a hand edit gone wrong, or a kind of rule added by a newer version) is skipped and the rest is loaded. Skipped entries disappear from the file at the next save, so the file as it was is kept in the same folder as `config.json.partial-<timestamp>` and the details go to the system log (Console). If the file is not valid JSON at all, the sample configuration is shown and the original is kept as `config.json.broken-<timestamp>`.
 
 Use Save Settings… and Restore Settings… in Settings › Configuration File for backups.
 

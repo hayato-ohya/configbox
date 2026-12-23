@@ -190,7 +190,11 @@ final class WindowSnapper {
                 update(location: event.location)      // evaluate the actual release point
                 if currentZone == nil { logMiss(event.location) }
             }
-            Log.debug("snapper: mouseUp state=\(stateName) zone=\(String(describing: currentZone))")
+            // A plain click ends here as idle too; logging that filled most of the log.
+            switch state {
+            case .idle: break
+            default: Log.debug("snapper: mouseUp state=\(stateName) zone=\(String(describing: currentZone))")
+            }
             if case .dragging(let w) = state, let zone = currentZone, let t = target {
                 // Let the app finish its own drag handling first.
                 let ax = AX.toAX(t.integral)

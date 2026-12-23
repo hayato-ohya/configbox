@@ -88,6 +88,7 @@ final class EventTap {
     fileprivate(set) var lastEventTime: CFAbsoluteTime = 0
     private(set) var disabledCount = 0
     private(set) var lastDisabled: (time: Date, byTimeout: Bool)?
+    private static let timeStamp: DateFormatter = { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f }()
 
     /// The system switches a tap off when its callback is too slow (timeout) or for secure input
     /// (user input). It is turned back on right away; the log shows how often that happens.
@@ -109,7 +110,7 @@ final class EventTap {
         let valid = CFMachPortIsValid(port)
         let enabled = CGEvent.tapIsEnabled(tap: port)
         let last = lastEventTime == 0 ? "never" : String(format: "%.1f s ago", CFAbsoluteTimeGetCurrent() - lastEventTime)
-        let disabled = lastDisabled.map { " (last \($0.byTimeout ? "timeout" : "user input") \(Log.time($0.time)))" } ?? ""
+        let disabled = lastDisabled.map { " (last \($0.byTimeout ? "timeout" : "user input") \(Self.timeStamp.string(from: $0.time)))" } ?? ""
         return "\(valid ? "valid" : "INVALID"), \(enabled ? "enabled" : "DISABLED"), last event \(last), disabled \(disabledCount)×\(disabled)"
     }
 

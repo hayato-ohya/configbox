@@ -32,6 +32,21 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: L("Open ConfigBox…"), action: #selector(openWindow), keyEquivalent: ",").target = self
         menu.addItem(withTitle: L("Event Viewer…"), action: #selector(openEventViewer), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("HID Device Manager…"), action: #selector(openHIDManager), keyEquivalent: "").target = self
+        let profileMenu = NSMenu()
+        for p in store.profiles {
+            let item = NSMenuItem(title: p.name, action: #selector(selectProfile(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p.id
+            item.state = p.id == store.activeProfileID ? .on : .off
+            profileMenu.addItem(item)
+        }
+        profileMenu.addItem(.separator())
+        let manage = NSMenuItem(title: L("Manage Profiles…"), action: #selector(openProfilesSettings), keyEquivalent: "")
+        manage.target = self
+        profileMenu.addItem(manage)
+        let profileItem = NSMenuItem(title: L("Profile: %@", store.activeProfile.name), action: nil, keyEquivalent: "")
+        profileItem.submenu = profileMenu
+        menu.addItem(profileItem)
         menu.addItem(.separator())
         add(menu, "Keyboard Shortcuts & Remapping", #selector(toggleKeyboard), g.keyboardEnabled)
         add(menu, "Trackpad Gestures", #selector(toggleTrackpad), g.trackpadEnabled)
@@ -65,6 +80,15 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func openWindow() { MainWindowController.shared.show() }
     @objc private func openEventViewer() { MainWindowController.shared.show(.eventViewer) }
     @objc private func openHIDManager() { MainWindowController.shared.show(.hidManager) }
+    @MainActor @objc private func openProfilesSettings() { MainWindowController.shared.show(section: .settings) }
+    @objc private func selectProfile(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID else { return }
+        do {
+            try store.switchProfile(to: id)
+        } catch {
+            Log.error("Profile switch failed: \(error)")
+        }
+    }
     @objc private func toggleSnapping() { store.config.snapping.enabled.toggle() }
     @objc private func toggleKeyboard() { store.config.general.keyboardEnabled.toggle() }
     @objc private func toggleTrackpad() { store.config.general.trackpadEnabled.toggle() }

@@ -231,6 +231,10 @@ struct SettingsView: View {
                 }
             }
 
+            Section("Profiles") {
+                ProfilesSection()
+            }
+
             Section("Tools") {
                 HStack {
                     Button { MainWindowController.shared.show(.eventViewer) } label: { Label("Event Viewer", systemImage: "waveform.path.ecg") }
@@ -293,6 +297,147 @@ struct SettingsView: View {
             Spacer()
             if !granted { Button("Grant…", action: action) }
         }
+    }
+}
+
+/// Profile creation, switching, renaming, duplication and deletion in Settings › Profiles.
+private struct ProfilesSection: View {
+    @EnvironmentObject var store: ConfigStore
+    @State private var showingNewSheet = false
+    @State private var newName = ""
+    @State private var newSource: ConfigStore.NewProfileSource = .current
+    @State private var renamingProfile: ProfileInfo? = nil
+    @State private var renameText = ""
+    @State private var errorMessage: String? = nil
+
+    var body: some View {
+        ForEach(store.profiles) { profile in
+            HStack(spacing: 10) {
+                Button {
+                    run { try store.switchProfile(to: profile.id) }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: profile.id == store.activeProfileID ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(profile.id == store.activeProfileID ? Color.accentColor : Color.secondary)
+                        Text(profile.name)
+                            .foregroundStyle(.primary)
+                        if profile.id == store.activeProfileID {
+                            Text("Active")
+                                .font(.caption2)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Spacer()
+                Button("Rename…") {
+                    renameText = profile.name
+                    renamingProfile = profile
+                }
+                .buttonStyle(.borderless)
+                Button("Duplicate") {
+                    run { try store.duplicateProfile(profile.id) }
+                }
+                .buttonStyle(.borderless)
+                Button(role: .destructive) {
+                    confirmDelete(profile)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .disabled(store.profiles.count <= 1)
+                .help("Delete profile")
+            }
+        }
+        HStack {
+            Button {
+                newName = ""
+                newSource = .current
+                showingNewSheet = true
+            } label: {
+                Label("New Profile…", systemImage: "plus")
+            }
+            Spacer()
+        }
+        .sheet(isPresented: $showingNewSheet) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("New Profile").font(.headline)
+                TextField("Profile name", text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Start from", selection: $newSource) {
+                    Text("Current profile").tag(ConfigStore.NewProfileSource.current)
+                    Text("Sample configuration").tag(ConfigStore.NewProfileSource.sample)
+                }
+                .pickerStyle(.radioGroup)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showingNewSheet = false }
+                    Button("Create") {
+                        if run({ try store.createProfile(name: newName, source: newSource, switchToNew: true) }) {
+                            showingNewSheet = false
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 340)
+        }
+        .sheet(item: $renamingProfile) { profile in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Rename Profile").font(.headline)
+                TextField("Profile name", text: $renameText)
+                    .textFieldStyle(.roundedBorder)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { renamingProfile = nil }
+                    Button("Rename") {
+                        if run({ try store.renameProfile(profile.id, to: renameText) }) {
+                            renamingProfile = nil
+                        }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(20)
+            .frame(width: 320)
+        }
+        Text("Rules, triggers, key remappings, snapping, switcher, and mouse/trackpad settings are stored separately for each profile. Language, Launch at login, and the menu bar indicator setting are shared.")
+            .font(.caption).foregroundStyle(.secondary)
+        if let errorMessage {
+            Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption).foregroundStyle(.orange)
+        }
+    }
+
+    @discardableResult
+    private func run(_ action: () throws -> Void) -> Bool {
+        do {
+            try action()
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private func confirmDelete(_ profile: ProfileInfo) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = L("Delete profile “%@”?", profile.name)
+        alert.informativeText = profile.isDefault
+            ? L("The profile is removed from the list. Its file (config.json) is kept on disk.")
+            : L("This profile and its saved settings file will be deleted.")
+        alert.addButton(withTitle: L("Delete"))
+        alert.addButton(withTitle: L("Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        run { try store.deleteProfile(profile.id) }
     }
 }
 

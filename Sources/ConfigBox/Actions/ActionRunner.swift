@@ -56,6 +56,16 @@ enum ActionRunner {
             SystemActions.perform(s)
         case .showWindowSwitcher:
             SwitcherController.shared.show(holdMode: false, reverse: false)
+        case .switchProfile(let id):
+            DispatchQueue.main.async {
+                do { try ConfigStore.shared.switchProfile(to: id) }
+                catch { Log.error("Profile switch action failed: \(error)") }
+            }
+        case .nextProfile:
+            DispatchQueue.main.async {
+                do { try ConfigStore.shared.switchToNextProfile() }
+                catch { Log.error("Next profile action failed: \(error)") }
+            }
         }
     }
 

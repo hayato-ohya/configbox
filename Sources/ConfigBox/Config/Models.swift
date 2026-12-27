@@ -307,6 +307,8 @@ enum Action: Codable, Hashable {
     case windowCycle([WindowTarget])   // each press advances to the next step the window is not already in
     case system(SystemAction)
     case showWindowSwitcher
+    case switchProfile(UUID)
+    case nextProfile
 
     var display: String {
         switch self {
@@ -322,6 +324,8 @@ enum Action: Codable, Hashable {
         case .windowCycle(let steps): L("Cycle: ") + steps.map { $0.shortTitle }.joined(separator: " → ")
         case .system(let s): s.title
         case .showWindowSwitcher: L("Show Window Switcher")
+        case .switchProfile(let id): L("Switch to profile “%@”", ConfigStore.shared.profiles.first { $0.id == id }?.name ?? L("deleted profile"))
+        case .nextProfile: L("Next Profile")
         }
     }
     var symbol: String {
@@ -337,6 +341,7 @@ enum Action: Codable, Hashable {
         case .windowCycle: "arrow.triangle.2.circlepath"
         case .system: "gearshape"
         case .showWindowSwitcher: "rectangle.3.group"
+        case .switchProfile, .nextProfile: "person.crop.rectangle.stack"
         }
     }
 }

@@ -8,33 +8,206 @@ final class ConfigStore: ObservableObject {
     @Published var config: Config {
         didSet { if !suppressSave { scheduleSave() } }
     }
+    @Published private(set) var profiles: [ProfileInfo] = []
+    @Published private(set) var activeProfileID: UUID
 
-    let fileURL: URL
+    let baseDirectory: URL
+    let profilesDirectory: URL
+    let manifestURL: URL
+    private(set) var fileURL: URL
+
+    var activeProfile: ProfileInfo {
+        profiles.first { $0.id == activeProfileID }
+            ?? profiles.first
+            ?? ProfileInfo(id: ProfileManifest.initialDefaultID, name: L("Default"), isDefault: true)
+    }
+
     private var saveWork: DispatchWorkItem?
-    /// Set while loading a config.json that could not be read, so the sample shown instead does not
+    /// Set while loading a config file that could not be read, so the sample shown instead does not
     /// overwrite the user's file until they actually edit something.
     private var suppressSave = false
-    /// config.json as this process last read or wrote it. A file that differs was written by someone
-    /// else (a hand edit, a script, another copy of the app): it is reloaded instead of being silently
-    /// overwritten by the older settings held in memory.
+    /// Active profile JSON as this process last read or wrote it. A file that differs was written by
+    /// someone else (a hand edit, a script, another copy of the app): it is reloaded instead of being
+    /// silently overwritten by the older settings held in memory.
     private var lastSynced: Data?
     private var dirWatch: DispatchSourceFileSystemObject?
     private var fileWatch: DispatchSourceFileSystemObject?
     private var externalCheck: DispatchWorkItem?
+    private let applySideEffects: Bool
 
-    private init() {
+    private convenience init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("ConfigBox", isDirectory: true)
+        self.init(baseDirectory: dir, startWatching: true, applySideEffects: true)
+    }
+
+    /// Designated initializer used both by `shared` and by unit tests with a temporary folder.
+    init(baseDirectory dir: URL, startWatching: Bool = false, applySideEffects: Bool = false) {
+        self.baseDirectory = dir
+        self.profilesDirectory = dir.appendingPathComponent("profiles", isDirectory: true)
+        self.manifestURL = dir.appendingPathComponent("profiles.json")
+        self.applySideEffects = applySideEffects
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("config.json")
-        config = Config()
+
+        let manifest = Self.loadManifest(from: manifestURL)
+        self.profiles = manifest.profiles
+        self.activeProfileID = manifest.activeID
+        self.fileURL = Self.url(for: manifest.profiles.first { $0.id == manifest.activeID } ?? manifest.profiles[0],
+                                baseDirectory: dir, profilesDirectory: profilesDirectory)
+        self.config = Config()
         load()
-        watchDirectory()
+        if startWatching { watchDirectory() }
+    }
+
+    private static func url(for profile: ProfileInfo, baseDirectory: URL, profilesDirectory: URL) -> URL {
+        if profile.isDefault { return baseDirectory.appendingPathComponent("config.json") }
+        return profilesDirectory.appendingPathComponent("\(profile.id.uuidString).json")
+    }
+
+    private func profileURL(for profile: ProfileInfo) -> URL {
+        Self.url(for: profile, baseDirectory: baseDirectory, profilesDirectory: profilesDirectory)
+    }
+
+    private static func loadManifest(from url: URL) -> ProfileManifest {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .defaultManifest()
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let m = try JSONDecoder().decode(ProfileManifest.self, from: data)
+            guard !m.profiles.isEmpty else { return .defaultManifest() }
+            let active = m.profiles.contains { $0.id == m.activeID } ? m.activeID : m.profiles[0].id
+            return ProfileManifest(activeID: active, profiles: m.profiles)
+        } catch {
+            Log.error("profiles.json load failed: \(error); falling back to Default profile")
+            return .defaultManifest()
+        }
+    }
+
+    private func saveManifest() throws {
+        let manifest = ProfileManifest(activeID: activeProfileID, profiles: profiles)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try enc.encode(manifest).write(to: manifestURL, options: .atomic)
+    }
+
+    // MARK: - Profile management
+
+    enum NewProfileSource {
+        case current
+        case sample
+    }
+
+    @discardableResult
+    func createProfile(name: String, source: NewProfileSource = .current, switchToNew: Bool = true) throws -> ProfileInfo {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ProfileError.emptyName }
+        flushPendingSave()
+        try FileManager.default.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
+
+        let info = ProfileInfo(id: UUID(), name: trimmed, isDefault: false)
+        let initialConfig: Config = (source == .current) ? config : .sample
+        let data = try Self.encoded(initialConfig)
+        try data.write(to: profileURL(for: info), options: .atomic)
+
+        profiles.append(info)
+        try saveManifest()
+        if switchToNew {
+            try switchProfile(to: info.id)
+        }
+        Log.info("Created profile “\(info.name)” (\(info.id.uuidString))")
+        return info
+    }
+
+    @discardableResult
+    func duplicateProfile(_ id: UUID) throws -> ProfileInfo {
+        guard let source = profiles.first(where: { $0.id == id }) else { throw ProfileError.notFound }
+        flushPendingSave()
+        try FileManager.default.createDirectory(at: profilesDirectory, withIntermediateDirectories: true)
+
+        let newName = L("%@ Copy", source.name)
+        let info = ProfileInfo(id: UUID(), name: newName, isDefault: false)
+        let targetURL = profileURL(for: info)
+        if id == activeProfileID {
+            try Self.encoded(config).write(to: targetURL, options: .atomic)
+        } else {
+            let sourceURL = profileURL(for: source)
+            if FileManager.default.fileExists(atPath: sourceURL.path) {
+                try FileManager.default.copyItem(at: sourceURL, to: targetURL)
+            } else {
+                try Self.encoded(.sample).write(to: targetURL, options: .atomic)
+            }
+        }
+        profiles.append(info)
+        try saveManifest()
+        Log.info("Duplicated profile “\(source.name)” as “\(info.name)”")
+        return info
+    }
+
+    func renameProfile(_ id: UUID, to name: String) throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw ProfileError.emptyName }
+        guard let idx = profiles.firstIndex(where: { $0.id == id }) else { throw ProfileError.notFound }
+        profiles[idx].name = trimmed
+        try saveManifest()
+        Log.info("Renamed profile \(id.uuidString) to “\(trimmed)”")
+    }
+
+    func switchProfile(to id: UUID) throws {
+        guard let target = profiles.first(where: { $0.id == id }) else { throw ProfileError.notFound }
+        if id == activeProfileID && fileURL == profileURL(for: target) { return }
+        flushPendingSave()
+
+        let previousID = activeProfileID
+        activeProfileID = id
+        fileURL = profileURL(for: target)
+        do {
+            try saveManifest()
+        } catch {
+            activeProfileID = previousID
+            if let prev = profiles.first(where: { $0.id == previousID }) { fileURL = profileURL(for: prev) }
+            throw error
+        }
+
+        lastSynced = nil
+        load()
+        if dirWatch != nil { watchDirectory() }
+        if applySideEffects {
+            // Apply input & HID mappings immediately rather than waiting for the debounce timer.
+            InputRouter.shared.apply(config: config)
+            if config.general.keepHIDMappingsAtLogin { HIDUtil.writeLaunchAgent() } else { HIDUtil.removeLaunchAgent() }
+        }
+        Log.info("Switched to profile “\(target.name)” (\(target.id.uuidString))")
+    }
+
+    func switchToNextProfile() throws {
+        guard profiles.count > 1, let idx = profiles.firstIndex(where: { $0.id == activeProfileID }) else { return }
+        let next = profiles[(idx + 1) % profiles.count]
+        try switchProfile(to: next.id)
+    }
+
+    func deleteProfile(_ id: UUID) throws {
+        guard profiles.count > 1 else { throw ProfileError.cannotDeleteLastProfile }
+        guard let target = profiles.first(where: { $0.id == id }) else { throw ProfileError.notFound }
+        flushPendingSave()
+
+        if id == activeProfileID {
+            guard let fallback = profiles.first(where: { $0.id != id }) else { throw ProfileError.cannotDeleteLastProfile }
+            try switchProfile(to: fallback.id)
+        }
+
+        profiles.removeAll { $0.id == id }
+        try saveManifest()
+        if !target.isDefault {
+            try? FileManager.default.removeItem(at: profileURL(for: target))
+        }
+        Log.info("Deleted profile “\(target.name)” (\(target.id.uuidString))")
     }
 
     /// Atomic saves replace the file (the folder's entries change); editors may also write it in place.
     /// Watch both, re-opening the file watch whenever the folder changes.
     private func watchDirectory() {
+        dirWatch?.cancel()
         dirWatch = watch(fileURL.deletingLastPathComponent(), [.write]) { [weak self] in self?.watchFile() }
         watchFile()
     }
@@ -117,7 +290,7 @@ final class ConfigStore: ObservableObject {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd-HHmmss"
-        return fileURL.deletingLastPathComponent().appendingPathComponent("config.json.\(kind)-\(f.string(from: Date()))")
+        return fileURL.deletingLastPathComponent().appendingPathComponent("\(fileURL.lastPathComponent).\(kind)-\(f.string(from: Date()))")
     }
 
     /// Repairs entries saved by older builds (e.g. an implicit fn flag recorded with arrow keys).
@@ -150,11 +323,12 @@ final class ConfigStore: ObservableObject {
 
     func saveNow() {
         do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try encoded()
             if let disk = try? Data(contentsOf: fileURL), let last = lastSynced, disk != last, disk != data {
                 let backup = backupURL("external")
                 let kept = (try? disk.write(to: backup)) != nil
-                Log.error("config.json was changed outside ConfigBox and is being replaced by the settings shown in the app"
+                Log.error("\(fileURL.lastPathComponent) was changed outside ConfigBox and is being replaced by the settings shown in the app"
                           + (kept ? "; the outside version is kept at \(backup.path)" : ""))
             }
             try data.write(to: fileURL, options: .atomic)
@@ -169,9 +343,13 @@ final class ConfigStore: ObservableObject {
     }
 
     private func encoded() throws -> Data {
+        try Self.encoded(config)
+    }
+
+    private static func encoded(_ cfg: Config) throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try enc.encode(config)
+        return try enc.encode(cfg)
     }
 
     static let preRestoreFileName = "config.before-restore.json"

@@ -100,11 +100,40 @@ struct MainView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 70)
-            SectionTabs(selection: $state.section)
-                .frame(maxWidth: 900)
-            Spacer(minLength: 70)
+        ZStack {
+            HStack(spacing: 0) {
+                Spacer(minLength: 70)
+                SectionTabs(selection: $state.section)
+                    .frame(maxWidth: 900)
+                Spacer(minLength: 70)
+            }
+            if store.profiles.count > 1 {
+                HStack {
+                    Spacer()
+                    Menu {
+                        ForEach(store.profiles) { profile in
+                            Button {
+                                do { try store.switchProfile(to: profile.id) }
+                                catch { Log.error("Profile switch failed: \(error)") }
+                            } label: {
+                                if profile.id == store.activeProfileID {
+                                    Label(profile.name, systemImage: "checkmark")
+                                } else {
+                                    Text(profile.name)
+                                }
+                            }
+                        }
+                        Divider()
+                        Button("Manage Profiles…") { state.section = .settings }
+                    } label: {
+                        Label(store.activeProfile.name, systemImage: "person.crop.rectangle.stack")
+                            .lineLimit(1)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .padding(.trailing, 14)
+                }
+            }
         }
         .padding(.top, 10)
         .padding(.bottom, 10)

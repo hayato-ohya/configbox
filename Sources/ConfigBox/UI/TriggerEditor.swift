@@ -148,7 +148,7 @@ struct TrackpadRegionPreview: View {
 }
 
 enum ActionType: String, CaseIterable, Identifiable {
-    case none, keyboardShortcut, typeText, launchApp, openURL, runShell, runAppleScript, window, system, showWindowSwitcher
+    case none, keyboardShortcut, typeText, launchApp, openURL, runShell, runAppleScript, window, system, showWindowSwitcher, switchProfile
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -162,6 +162,7 @@ enum ActionType: String, CaseIterable, Identifiable {
         case .window: L("Window Management")
         case .system: L("System Action")
         case .showWindowSwitcher: L("Show Window Switcher")
+        case .switchProfile: L("Switch Profile")
         }
     }
     init(_ a: Action) {
@@ -176,6 +177,7 @@ enum ActionType: String, CaseIterable, Identifiable {
         case .window, .snapAreaFrame, .windowCycle: self = .window
         case .system: self = .system
         case .showWindowSwitcher: self = .showWindowSwitcher
+        case .switchProfile, .nextProfile: self = .switchProfile
         }
     }
     var defaultAction: Action {
@@ -190,6 +192,7 @@ enum ActionType: String, CaseIterable, Identifiable {
         case .window: .window(.leftHalf)
         case .system: .system(.missionControl)
         case .showWindowSwitcher: .showWindowSwitcher
+        case .switchProfile: .nextProfile
         }
     }
 }
@@ -241,7 +244,44 @@ struct ActionEditor: View {
                 Text("Works like clicking the trackpad and moving without letting go. If fingers are still down when it runs (e.g. a swipe trigger), moving them drags and lifting them lets go; if not (e.g. a tap trigger), the next touch drags and lifting it lets go. With two or more fingers, ConfigBox moves the pointer itself. Clicking or running it again also lets go.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        case .switchProfile, .nextProfile:
+            ProfileChoicePicker(action: $action)
         }
+    }
+}
+
+/// Target for Switch Profile: cycle to the next profile, or pick a specific profile by ID.
+struct ProfileChoicePicker: View {
+    @Binding var action: Action
+    @EnvironmentObject var store: ConfigStore
+
+    private enum Choice: Hashable { case next, profile(UUID) }
+
+    private var current: Choice {
+        switch action {
+        case .switchProfile(let id): .profile(id)
+        default: .next
+        }
+    }
+
+    var body: some View {
+        Picker("Profile", selection: Binding(get: { current }, set: { c in
+            switch c {
+            case .next: action = .nextProfile
+            case .profile(let id): action = .switchProfile(id)
+            }
+        })) {
+            Text("Next Profile (Cycle)").tag(Choice.next)
+            Divider()
+            ForEach(store.profiles) { profile in
+                Text(profile.name).tag(Choice.profile(profile.id))
+            }
+            if case .profile(let id) = current, !store.profiles.contains(where: { $0.id == id }) {
+                Text("Deleted profile").tag(current)
+            }
+        }
+        Text("Switches the active profile immediately. If the shortcut is not defined in the target profile, configure it there too to switch back.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }
 

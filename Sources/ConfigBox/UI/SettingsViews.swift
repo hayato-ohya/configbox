@@ -89,6 +89,10 @@ struct SettingsView: View {
     @State private var inputMonitoring = Permissions.inputMonitoring
     @State private var launchAtLogin = Permissions.launchAtLogin
     @State private var language = AppLanguage.current
+    @State private var hideProtectionIcon = ProtectionOverrideIndicator.isEnabled
+    @State private var needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+    @State private var protectionIconBusy = false
+    @State private var protectionIconError: String? = nil
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -140,6 +144,78 @@ struct SettingsView: View {
                 }
                 Toggle("Launch at login", isOn: Binding(get: { launchAtLogin }, set: { Permissions.launchAtLogin = $0; launchAtLogin = Permissions.launchAtLogin }))
                 Toggle("Show menu bar icon", isOn: $store.config.general.showMenuBarIcon)
+                if ProtectionOverrideIndicator.isSupported {
+                    Toggle("Hide “System & App Protection Override” menu bar icon", isOn: Binding(
+                        get: { hideProtectionIcon },
+                        set: { newValue in
+                            let ok = ProtectionOverrideIndicator.setHidden(newValue)
+                            hideProtectionIcon = ProtectionOverrideIndicator.isEnabled
+                            protectionIconError = ok ? nil : L("Could not update the system preference.")
+                            if newValue && ProtectionOverrideIndicator.needsControlCenterAccess {
+                                let granted = ProtectionOverrideIndicator.requestControlCenterAccess()
+                                needsControlCenterAccess = !granted
+                                if granted {
+                                    protectionIconBusy = true
+                                    ProtectionOverrideIndicator.hideNow { flipped in
+                                        protectionIconBusy = false
+                                        needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+                                        protectionIconError = flipped ? nil : (ProtectionOverrideIndicator.lastError ?? L("Could not update Control Center’s menu bar list."))
+                                    }
+                                }
+                            } else {
+                                needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+                            }
+                        }
+                    ))
+                    Text("Hides the Live Activity pill and the white fallback menu bar icon shown by macOS 27.3+ for apps such as ConfigBox. Turning this on reduces that visual security indicator.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if hideProtectionIcon {
+                        if needsControlCenterAccess {
+                            HStack(alignment: .top, spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("macOS 27.3.1 requires access to Control Center’s menu bar preferences to remove the white fallback icon. Full Disk Access is not required.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Button("Allow Access…") {
+                                        let granted = ProtectionOverrideIndicator.requestControlCenterAccess()
+                                        needsControlCenterAccess = !granted
+                                        if granted {
+                                            protectionIconError = nil
+                                            protectionIconBusy = true
+                                            ProtectionOverrideIndicator.hideNow { ok in
+                                                protectionIconBusy = false
+                                                needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+                                                if !ok { protectionIconError = ProtectionOverrideIndicator.lastError ?? L("Could not update Control Center’s menu bar list.") }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 8) {
+                                Button("Hide Now") {
+                                    protectionIconError = nil
+                                    protectionIconBusy = true
+                                    ProtectionOverrideIndicator.hideNow { ok in
+                                        protectionIconBusy = false
+                                        needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+                                        if !ok { protectionIconError = ProtectionOverrideIndicator.lastError ?? L("Could not update Control Center’s menu bar list.") }
+                                    }
+                                }
+                                .disabled(protectionIconBusy)
+                                if protectionIconBusy { ProgressView().controlSize(.small) }
+                            }
+                        }
+                    }
+                    if ProtectionOverrideIndicator.isLiveActivityBlocked != ProtectionOverrideIndicator.liveActivityBlockedAtLaunch {
+                        Text("Log out and back in (or restart your Mac) to apply the Live Activity change.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let error = protectionIconError ?? ProtectionOverrideIndicator.lastError {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
                 Toggle("Keyboard shortcuts & remapping", isOn: $store.config.general.keyboardEnabled)
                 Toggle("Type on JIS keyboards as ANSI (US)", isOn: $store.config.general.treatJISAsANSI)
                     .disabled(!store.config.general.keyboardEnabled)
@@ -177,7 +253,7 @@ struct SettingsView: View {
                     Button("Save Settings…") { ConfigBackup.save(store) }
                     Button("Restore Settings…") { ConfigBackup.restore(store) }
                 }
-                Text("Saves all rules and settings to a file. The language and Launch at login are not included.")
+                Text("Saves all rules and settings to a file. System-level options (Language, Launch at login, and the menu bar indicator setting) are not included.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -189,10 +265,19 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if ProtectionOverrideIndicator.isSupported {
+                hideProtectionIcon = ProtectionOverrideIndicator.isEnabled
+                needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+            }
+        }
         .onReceive(timer) { _ in
             accessibility = Permissions.accessibility
             screenRecording = Permissions.screenRecording
             inputMonitoring = Permissions.inputMonitoring
+            if ProtectionOverrideIndicator.isSupported {
+                needsControlCenterAccess = ProtectionOverrideIndicator.needsControlCenterAccess
+            }
         }
     }
 

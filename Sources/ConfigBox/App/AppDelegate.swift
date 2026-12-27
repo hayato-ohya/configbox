@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] cfg in self?.apply(cfg) }
             .store(in: &bag)
         apply(store.config)
+        MainActor.assumeIsolated { ProtectionOverrideIndicator.startIfEnabled() }
 
         InputRouter.shared.start()
         TrackpadEngine.shared.onGesture = { [weak self] input in self?.handle(input) }
@@ -141,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         store.flushPendingSave()
+        ProtectionOverrideIndicator.finishPendingWrites()
         // With login persistence on, the HID-level mappings intentionally outlive the app.
         if !store.config.general.keepHIDMappingsAtLogin { HIDUtil.clear() }
         PointerSettings.shared.restore()

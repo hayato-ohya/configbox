@@ -381,7 +381,7 @@
 "Run actions" = "アクションを実行";
 "Running" = "起動中";
 "Save Settings…" = "設定を保存…";
-"Saves all rules and settings to a file. The language and Launch at login are not included." = "すべてのルールと設定をファイルに保存します。言語とログイン時の起動は含まれません。";
+"Saves all rules and settings to a file. System-level options (Language, Launch at login, and the menu bar indicator setting) are not included." = "すべてのルールと設定をファイルに保存します。システム設定（言語・ログイン時の起動・メニューバーインジケータの設定）は含まれません。";
 "Screen Recording" = "画面収録";
 "Scroll %@" = "%@ にスクロール";
 "Scroll speed" = "スクロール速度";
@@ -611,3 +611,16 @@
 "Keyboard shortcuts & remapping is turned off." = "「キーボードショートカットとリマップ」がオフになっています。";
 "ConfigBox was still recording a shortcut, which pauses all rules." = "ショートカットの記録中のままになっていて、すべてのルールが止まっていました。";
 "A keyboard had lost its system-level remapping." = "キーボードのシステムレベルのリマップ（hidutil）が消えていました。";
+"Hide “System & App Protection Override” menu bar icon" = "「システムとアプリの保護の上書き」メニューバーアイコンを非表示";
+"Hides the Live Activity pill and the white fallback menu bar icon shown by macOS 27.3+ for apps such as ConfigBox. Turning this on reduces that visual security indicator." = "ConfigBox などのアプリで macOS 27.3 以降に表示されるライブアクティビティと白いメニューバーアイコンを非表示にします。オンにすると、この視覚的なセキュリティインジケータは表示されなくなります。";
+"macOS 27.3.1 requires access to Control Center’s menu bar preferences to remove the white fallback icon. Full Disk Access is not required." = "macOS 27.3.1 で白いメニューバーアイコンを消すには、コントロールセンターのメニューバー設定へのアクセス許可が必要です（フルディスクアクセスは不要です）。";
+"Allow" = "許可";
+"Allow Access…" = "アクセスを許可…";
+"Allow Access to Menu Bar Settings" = "メニューバー設定へのアクセスを許可";
+"Click Allow to choose this “Preferences” folder. ConfigBox changes only Control Center’s menu bar entry for the Protection Override icon." = "「許可」をクリックしてこの「Preferences」フォルダを選択してください。ConfigBox はコントロールセンターのメニューバー一覧にある保護の上書きアイコンの項目のみを変更します。";
+"Hide Now" = "今すぐ非表示にする";
+"Log out and back in (or restart your Mac) to apply the Live Activity change." = "ライブアクティビティの変更を適用するにはログアウトして再ログイン（または Mac を再起動）してください。";
+"Could not read Control Center’s menu bar preferences. Click “Allow Access…” and choose the Preferences folder." = "コントロールセンターのメニューバー設定を読み取れませんでした。「アクセスを許可…」をクリックして Preferences フォルダを選択してください。";
+"Could not update Control Center’s menu bar list (%@)." = "コントロールセンターのメニューバー一覧を更新できませんでした（%@）。";
+"Could not update Control Center’s menu bar list." = "コントロールセンターのメニューバー一覧を更新できませんでした。";
+"Could not update the system preference." = "システム設定を更新できませんでした。";
